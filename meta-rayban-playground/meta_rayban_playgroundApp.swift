@@ -1,32 +1,54 @@
-//
-//  meta_rayban_playgroundApp.swift
-//  meta-rayban-playground
-//
-//  Created by senik on 5/15/26.
-//
-
 import SwiftUI
-import SwiftData
+import MWDATCore
+
+#if DEBUG
+import MWDATMockDevice
+#endif
 
 @main
 struct meta_rayban_playgroundApp: App {
-    var sharedModelContainer: ModelContainer = {
-        let schema = Schema([
-            Item.self,
-        ])
-        let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+    @State private var wearablesViewModel = WearablesViewModel()
+    #if DEBUG
+    @State private var debugMenuViewModel = DebugMenuViewModel(mockDeviceKit: MockDeviceKit.shared)
+    #endif
 
+    init() {
         do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
+            try Wearables.configure()
         } catch {
-            fatalError("Could not create ModelContainer: \(error)")
+            NSLog("[meta-rayban-playground] Failed to configure Wearables SDK: \(error)")
         }
-    }()
+
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing") {
+            MockDeviceKit.shared.enable(config: MockDeviceKitConfig(initiallyRegistered: false))
+            let portFilePath = ProcessInfo.processInfo.environment["MWDAT_TEST_SERVER_PORT_FILE"]
+            Task {
+                try await MockDeviceKit.shared.startTestServer(portFilePath: portFilePath)
+            }
+        }
+        #endif
+    }
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            MainAppView(wearables: Wearables.shared, viewModel: wearablesViewModel)
+                .alert("Error", isPresented: $wearablesViewModel.showError) {
+                    Button("OK") {
+                        wearablesViewModel.dismissError()
+                    }
+                } message: {
+                    Text(wearablesViewModel.errorMessage)
+                }
+            #if DEBUG
+                .sheet(isPresented: $debugMenuViewModel.showDebugMenu) {
+                    MockDeviceKitView(viewModel: debugMenuViewModel.mockDeviceKitViewModel)
+                }
+                .overlay {
+                    DebugMenuView(debugMenuViewModel: debugMenuViewModel)
+                }
+            #endif
+            RegistrationView(viewModel: wearablesViewModel)
         }
-        .modelContainer(sharedModelContainer)
     }
 }
